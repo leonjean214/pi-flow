@@ -1,5 +1,6 @@
 import { collectAssistantEvents } from "./assistant-event-stream.js";
 import { childExtensionArgs } from "./child-extensions.js";
+import { childPrompt } from "./child-prompt.js";
 import type { ReviewerConfig, RoleModelSelection } from "./config.js";
 import { isContextWindow } from "./context-evidence.js";
 import { isRecord } from "./guards.js";
@@ -92,7 +93,7 @@ export async function runPiPrompt(
 	const result = await runSpawnProcess({
 		command: config.command,
 		args: piPromptArgs(config),
-		stdin: prompt,
+		stdin: childPrompt(prompt),
 		cwd,
 		env: {
 			...process.env,
