@@ -4776,14 +4776,20 @@ async function malformedRepairScenario() {
 }
 
 async function validationRepairConfirmationScenario() {
-	async function setup(label, mode, hasUI, language = "zh") {
+	async function setup(label, mode, hasUI, language, invalid) {
 		const cwd = tempDir(`repair-confirm-${label}`);
 		const dir = createFlow(cwd, "F1", { language });
-		const planFile = join(dir, "G1-plan.md");
-		writeFileSync(
-			planFile,
-			planMarkdown(1, false).replace("- Done.", "- [ ] Done."),
-		);
+		if (invalid === "flow-json") {
+			const malformedFlow = readFlow(dir);
+			delete malformedFlow.source;
+			malformedFlow.goals = {};
+			writeFlow(dir, malformedFlow);
+		} else {
+			writeFileSync(
+				join(dir, "G1-plan.md"),
+				planMarkdown(1, false).replace("- Done.", "- [ ] Done."),
+			);
+		}
 		const state = newState(cwd);
 		const { commands } = await loadExtension(state);
 		const sessionFile = join(cwd, "planning.jsonl");
@@ -4807,52 +4813,72 @@ async function validationRepairConfirmationScenario() {
 		};
 	}
 
-	const headlessCases = [];
-	for (const [mode, hasUI, language] of [
-		["rpc", true, "zh"],
-		["print", false, "en"],
-	]) {
-		const fixture = await setup(mode, mode, hasUI, language);
+	const cases = [
+		["rpc", true, "zh", "criteria-checkbox", "禁止使用 checkbox"],
+		["rpc", true, "zh", "flow-json", "goals 必须是数组"],
+		["print", false, "en", "criteria-checkbox", "cannot use checkboxes"],
+		["print", false, "en", "flow-json", "goals must be an array"],
+		["json", false, "zh", "criteria-checkbox", "禁止使用 checkbox"],
+	];
+	for (const [mode, hasUI, language, invalid, expectedError] of cases) {
+		const label = `${mode}-${invalid}`;
+		const fixture = await setup(label, mode, hasUI, language, invalid);
+		const idle = Promise.withResolvers();
+		let idleWaits = 0;
+		fixture.ctx.waitForIdle = () => {
+			assert(
+				fixture.state.hiddenMessages.length === 1,
+				`${label}: idle wait started before prompt delivery`,
+			);
+			idleWaits += 1;
+			return idle.promise;
+		};
 		// Simulate an unanswered RPC request: the command must never call confirm.
 		fixture.ctx.ui.confirm = (title, message) => {
 			fixture.state.confirms.push({ title, message });
 			return new Promise(() => {});
 		};
+		const completed = fixture.go();
 		const result = await Promise.race([
-			fixture.go().then(() => "returned"),
+			completed.then(() => "returned"),
 			new Promise((done) => setImmediate(() => done("waiting"))),
 		]);
-		headlessCases.push({ mode, hasUI, result, fixture });
-	}
-	const waiting = headlessCases.filter(
-		({ result, fixture }) =>
-			result !== "returned" || fixture.state.confirms.length !== 0,
-	);
-	assert(
-		waiting.length === 0,
-		`unexpected repair confirm: ${waiting.map(({ mode, result }) => `${mode}=${result}`).join(", ")}`,
-	);
-	for (const { mode, hasUI, fixture } of headlessCases) {
+		assert(
+			fixture.state.confirms.length === 0,
+			`${label}: unexpected repair confirm`,
+		);
+		const oneShot = mode !== "rpc";
+		assert(
+			idleWaits === Number(oneShot) &&
+				result === (oneShot ? "waiting" : "returned"),
+			`${label}: only one-shot mode should wait for the repair turn`,
+		);
+		idle.resolve();
+		await completed;
 		const errors = readFlow(fixture.dir).errors;
 		assert(
-			errors.length === 1 &&
-				errors[0].includes("Success Criteria") &&
-				errors[0].includes("checkbox"),
-			`${mode}: validator did not reject Success Criteria checkbox`,
+			errors.some((error) => error.includes(expectedError)),
+			`${label}: validator did not report ${expectedError}`,
 		);
 		assert(
 			fixture.state.hiddenMessages.length === 1 &&
-				fixture.state.hiddenMessages[0].includes(errors[0]),
-			`${mode}: expected exactly one repair prompt with the validation error`,
+				errors.every((error) =>
+					fixture.state.hiddenMessages[0].includes(error),
+				),
+			`${label}: expected exactly one repair prompt with the validation errors`,
 		);
 		const notices = fixture.autoNotices();
 		assert(
 			notices.length === 1 &&
 				notices[0].includes("F1") &&
 				notices[0].includes(`mode=${mode}`) &&
-				notices[0].includes(hasUI ? "1 条错误" : "1 validation errors") &&
+				notices[0].includes(
+					language === "zh"
+						? `${errors.length} 条错误`
+						: `${errors.length} validation errors`,
+				) &&
 				notices[0].includes(errors[0].slice(0, 120)),
-			`${mode}: missing automatic confirmation notice with error summary`,
+			`${label}: missing automatic confirmation notice with error summary`,
 		);
 		const entries = fixture.autoEntries();
 		assert(
@@ -4860,14 +4886,24 @@ async function validationRepairConfirmationScenario() {
 				entries[0].data.flowId === "F1" &&
 				entries[0].data.mode === mode &&
 				entries[0].data.hasUI === hasUI &&
-				entries[0].data.errorCount === 1 &&
-				entries[0].data.errors[0] === errors[0],
-			`${mode}: missing automatic confirmation session entry`,
+				entries[0].data.errorCount === errors.length &&
+				JSON.stringify(entries[0].data.errors) === JSON.stringify(errors),
+			`${label}: missing automatic confirmation session entry`,
 		);
+		console.log(`validation repair confirmation: ${label} passed`);
 	}
 
 	for (const answer of [false, true]) {
-		const fixture = await setup(`tui-${answer}`, "tui", true);
+		const fixture = await setup(
+			`tui-${answer}`,
+			"tui",
+			true,
+			"zh",
+			"criteria-checkbox",
+		);
+		fixture.ctx.waitForIdle = () => {
+			throw new Error("TUI must not wait for the repair turn");
+		};
 		const choice = Promise.withResolvers();
 		const asked = Promise.withResolvers();
 		fixture.ctx.ui.confirm = (title, message) => {
@@ -4900,9 +4936,7 @@ async function validationRepairConfirmationScenario() {
 			"TUI unexpectedly logged automatic confirmation",
 		);
 	}
-	console.log(
-		"validation repair confirmation: RPC, print, TUI decline and accept passed",
-	);
+	console.log("validation repair confirmation: TUI decline and accept passed");
 }
 
 async function flowRepairHtmlFailureScenario() {

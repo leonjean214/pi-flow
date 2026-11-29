@@ -58,7 +58,7 @@
 - 用户主入口为「/flow [需求|path.md]」、「/flow go [F<N>]」、「/flow stop [F<N>]」、「/advisor」与「/review [需求]」；`/flow status [F<N>]` 仅作为隐藏诊断入口保留，不放进主流程文案。`/review` 是三态入口：空闲无参立即质检；有参把文本作为真实用户消息投递并先写 round-0 武装态，空闲时立即执行、忙碌时按 follow-up 排到当前工具执行后；`agent_end` 同步入口冻结当时的 ReviewLoop 身份与 skip 位，延迟收口只消费该快照，因此目标用户消息开始后不能把旧轮结束误判为需求完成；执行中无参只武装当前轮。已存在独立或 goal-scoped 质检循环时仍返回 busy；`quality.enabled=false` 时三态均明确拒绝且不写武装态。
 - `/advisor` 不带参数，只路由当前 session 所属的串行 Flow 步骤：必须存在尾部尚未解决的失败检查轮；零失败、失败已通过后清零、并行批次、会话忙、非交互模式均明确 no-op。`advisor.enabled=false` 同时关闭自动与手动咨询。最新失败轮已有建议或已有待投建议时不重复 spawn、不覆盖审计记录。
 - 「/flow go」推进或恢复已有 Flow：pre-draft 继续对齐/生成，draft 或未启动 paused 启动执行，已执行 paused 恢复当前步骤，running 做幂等收口/恢复，complete 只打开报告并提示已完成。
-- 「/flow go」进入计划校验失败的修复确认时，RPC 或无 UI 自动同意 AI 修复，并发出 `[pi-flow:auto-confirm-repair]` 通知、追加 `pi-flow-auto-confirm-repair` 会话条目；TUI 仍等待选择，其他确认不受影响。
+- 「/flow go」进入计划校验失败的修复确认时，RPC 或无 UI 自动同意 AI 修复，并发出 `[pi-flow:auto-confirm-repair]` 通知、追加 `pi-flow-auto-confirm-repair` 会话条目；`print` / `json` 成功投递后等待修复回合收口再返回，防止一次性进程提前退出。RPC 不等待回合，TUI 仍等待选择，其他确认不受影响。
 - 「/flow stop」对未完成 Flow 写入唯一停止态 `paused`，保留 `flow.json`、`alignment.json` 和步骤快照；后续只能通过「/flow go」恢复。若并行 stop 收口后所有步骤已完成，则直接写 `complete`。
 - 控制命令只接受空参数或单个裸 Flow id。其他 `/flow ...` 文本按新需求处理，不作为 Flow 控制别名。
 

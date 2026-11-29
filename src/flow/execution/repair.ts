@@ -65,7 +65,7 @@ export async function askRepair(
 		if (!shouldRepair) return;
 	}
 	notifyUser(ctx, flowRepairingNotice(language), "info", language);
-	sendOrchestrationPrompt(
+	const sent = sendOrchestrationPrompt(
 		pi,
 		ctx,
 		repairPrompt({
@@ -83,6 +83,9 @@ export async function askRepair(
 			language,
 		},
 	);
+	// One-shot CLI shuts down as soon as the command handler returns.
+	if (sent && (ctx.mode === "print" || ctx.mode === "json"))
+		await ctx.waitForIdle();
 }
 
 function flowRepairingNotice(language: "zh" | "en") {
