@@ -16,4 +16,4 @@
 
 ## 交付
 
-Draft PR：`fix/headless-repair-confirm` → `leonjean214/pi-flow:main`。不合并，不部署；合并后由部署任务在本机更新并构建 dist。
+[Draft PR #12](https://github.com/leonjean214/pi-flow/pull/12)：`fix/headless-repair-confirm` → `leonjean214/pi-flow:main`。不合并，不部署；合并后由部署任务在本机更新并构建 dist。
