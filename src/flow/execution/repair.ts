@@ -33,18 +33,39 @@ export async function askRepair(
 		requestText: safeRequestText(flow),
 		language,
 	});
-	const shouldRepair = await confirmUser(
-		ctx,
-		language === "en" ? "Flow validation failed" : "Flow 校验失败",
-		language === "en"
-			? `${errors.join("\n")}\n\nLet AI repair the .flow files?`
-			: `${errors.join("\n")}\n\n是否让 AI 修复 .flow 文件？`,
-		undefined,
-		language,
-	);
-	if (!shouldRepair) return;
+	const unattended = ctx.mode === "rpc" || !ctx.hasUI;
+	if (unattended) {
+		pi.appendEntry("pi-flow-auto-confirm-repair", {
+			flowId: location.id,
+			mode: ctx.mode,
+			hasUI: ctx.hasUI,
+			errorCount: errors.length,
+			errors,
+		});
+		const audit = `[pi-flow:auto-confirm-repair] ${location.id} mode=${ctx.mode}`;
+		const summary = errors[0]?.slice(0, 120) ?? "";
+		notifyUser(
+			ctx,
+			language === "en"
+				? `${audit}: AI repair automatically confirmed (${errors.length} validation errors): ${summary}`
+				: `${audit}：校验失败，已自动确认 AI 修复（${errors.length} 条错误）：${summary}`,
+			"info",
+			language,
+		);
+	} else {
+		const shouldRepair = await confirmUser(
+			ctx,
+			language === "en" ? "Flow validation failed" : "Flow 校验失败",
+			language === "en"
+				? `${errors.join("\n")}\n\nLet AI repair the .flow files?`
+				: `${errors.join("\n")}\n\n是否让 AI 修复 .flow 文件？`,
+			undefined,
+			language,
+		);
+		if (!shouldRepair) return;
+	}
 	notifyUser(ctx, flowRepairingNotice(language), "info", language);
-	sendOrchestrationPrompt(
+	const sent = sendOrchestrationPrompt(
 		pi,
 		ctx,
 		repairPrompt({
@@ -62,6 +83,9 @@ export async function askRepair(
 			language,
 		},
 	);
+	// One-shot CLI shuts down as soon as the command handler returns.
+	if (sent && (ctx.mode === "print" || ctx.mode === "json"))
+		await ctx.waitForIdle();
 }
 
 function flowRepairingNotice(language: "zh" | "en") {
