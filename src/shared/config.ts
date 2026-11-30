@@ -185,7 +185,7 @@ export function readFlowConfig(): FlowConfig {
 		checks,
 		goals: goalsConfig(recordValue(parsed, "goals")),
 		modelRoles: modelRolesConfig(
-			recordValue(parsed, "modelRoles"),
+			readRoleOverride() ?? recordValue(parsed, "modelRoles"),
 			background,
 			checks,
 		),
@@ -195,6 +195,27 @@ export function readFlowConfig(): FlowConfig {
 		quality: qualityConfig(recordValue(parsed, "quality")),
 		report: reportConfig(recordValue(parsed, "report")),
 	};
+}
+
+/**
+ * Process-local roles (pi-flow-run --brain claude sets PI_FLOW_ROLES to a temp
+ * JSON file). Inherited by check and worker subprocesses; never writes config.
+ * Without this, a Claude-brain flow silently ran every role on the global
+ * config.json models (Codex) while the logs said the brain was pinned.
+ */
+function readRoleOverride(): Record<string, unknown> | undefined {
+	const path = process.env.PI_FLOW_ROLES;
+	if (!path) return undefined;
+	try {
+		const value: unknown = JSON.parse(readFileSync(path, "utf8"));
+		if (!isRecord(value)) throw new Error("expected a role object");
+		for (const key of MODEL_ROLES_KEYS) {
+			if (!(key in value)) throw new Error(`missing ${key}`);
+		}
+		return value;
+	} catch (error) {
+		throw configError(`PI_FLOW_ROLES (${path}): ${formatError(error)}`);
+	}
 }
 
 export function readGenerationConfig(): GenerationConfig {
