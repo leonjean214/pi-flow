@@ -47,6 +47,45 @@ try {
 		defaults.goals.tokenBudget === undefined,
 		"goal budget must default off",
 	);
+	// PI_FLOW_ROLES 按进程覆盖 modelRoles（--brain claude 靠它换 Claude 角色）
+	writeConfig({
+		modelRoles: {
+			advisor: { model: "openai-codex/gpt-x", thinking: "xhigh" },
+			executor: "current",
+			reviewers: [{ model: "openai-codex/gpt-x", thinking: "high" }],
+		},
+	});
+	const rolesFile = join(out, "roles-override.json");
+	writeFileSync(
+		rolesFile,
+		JSON.stringify({
+			advisor: { model: "claude-bridge/claude-fable-5-2", thinking: "high" },
+			executor: { model: "openai-codex/gpt-y", thinking: "medium" },
+			reviewers: [{ model: "openai-codex/gpt-y", thinking: "high" }],
+		}),
+	);
+	process.env.PI_FLOW_ROLES = rolesFile;
+	const overridden = config.readFlowConfig().modelRoles;
+	assert(
+		overridden.advisor.model === "claude-bridge/claude-fable-5-2",
+		"PI_FLOW_ROLES advisor ignored",
+	);
+	assert(
+		overridden.executor.model === "openai-codex/gpt-y",
+		"PI_FLOW_ROLES executor ignored",
+	);
+	writeFileSync(rolesFile, JSON.stringify({ advisor: "current" }));
+	assertThrows(
+		() => config.readFlowConfig(),
+		"PI_FLOW_ROLES",
+		"incomplete PI_FLOW_ROLES accepted",
+	);
+	delete process.env.PI_FLOW_ROLES;
+	assert(
+		config.readFlowConfig().modelRoles.advisor.model === "openai-codex/gpt-x",
+		"config.json roles not used without PI_FLOW_ROLES",
+	);
+	removeConfig();
 	writeConfig({ goals: { tokenBudget: 120000 } });
 	assert(
 		config.readFlowConfig().goals.tokenBudget === 120000,
