@@ -67,7 +67,14 @@ export async function runReviewProcessResult(
 	if (result.code === 0) {
 		return text.trim()
 			? { kind: "output", text }
-			: { kind: "empty_output", stderr: result.stderr.trim() };
+			: {
+					kind: "empty_output",
+					// The model's own error (e.g. a Codex usage limit) is the only
+					// evidence of why there is no output; keep it next to stderr.
+					stderr: [result.stderr.trim(), events.modelError()]
+						.filter(Boolean)
+						.join("\n"),
+				};
 	}
 	const output = result.stderr.trim() || text.trim();
 	const reason = reviewFailureReason(result);
