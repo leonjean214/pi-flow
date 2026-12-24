@@ -83,6 +83,10 @@ import {
 	openProgressScope,
 } from "./shared/agent-progress.js";
 import {
+	describeTimedOutCheckChild,
+	trackCheckChild,
+} from "./shared/check-child.js";
+import {
 	advisorConsultingLine,
 	blockedOnUserRequest,
 } from "./shared/check-feedback.js";
@@ -1465,21 +1469,38 @@ async function runSingleReviewWithRetry(
 ) {
 	const language = reviewLanguage(loop);
 	let outcome: ReviewOutcome = reviewTimeoutOutcome(language);
+	let attempts = 0;
 	for (let attempt = 1; attempt <= REVIEW_ATTEMPTS; attempt += 1) {
-		outcome = processOutcome(
-			await runReviewProcessResult(
-				reviewer,
-				prompt,
-				ctx.cwd,
-				loop.controller.signal,
-				onEvent,
-				currentSessionFile(ctx),
-			),
-			language,
+		attempts = attempt;
+		const child = trackCheckChild(onEvent);
+		const result = await runReviewProcessResult(
+			reviewer,
+			prompt,
+			ctx.cwd,
+			loop.controller.signal,
+			child.onEvent,
+			currentSessionFile(ctx),
 		);
-		if (!shouldRetryReview(outcome) || attempt === REVIEW_ATTEMPTS) break;
+		outcome = processOutcome(result, language);
+		let retry = true;
+		if (result.kind === "timeout" && outcome.kind === "system_error") {
+			// Same rule as acceptance (a1041): only a child with zero events is retried.
+			const timedOut = describeTimedOutCheckChild(
+				child.progress(),
+				reviewer.timeoutMs,
+				Date.now(),
+				language,
+			);
+			retry = timedOut.retry;
+			outcome = {
+				...outcome,
+				notification: `${outcome.notification} ${timedOut.detail}`,
+			};
+		}
+		if (!retry || !shouldRetryReview(outcome) || attempt === REVIEW_ATTEMPTS)
+			break;
 	}
-	return annotateAttempts(outcome, language);
+	return annotateAttempts(outcome, language, attempts);
 }
 
 function qualityProgressLabel(round: number, language: Language) {
@@ -1515,19 +1536,23 @@ function shouldRetryReview(outcome: ReviewOutcome) {
 function annotateAttempts(
 	outcome: ReviewOutcome,
 	language: ReturnType<typeof reviewLanguage>,
+	attempts: number,
 ): ReviewOutcome {
 	if (outcome.kind !== "system_error") return outcome;
 	if (!shouldRetryReview(outcome)) return outcome;
 	return {
 		...outcome,
-		notification: `${outcome.notification}${attemptsSuffix(language)}`,
+		notification: `${outcome.notification}${attemptsSuffix(language, attempts)}`,
 	};
 }
 
-function attemptsSuffix(language: ReturnType<typeof reviewLanguage>) {
+function attemptsSuffix(
+	language: ReturnType<typeof reviewLanguage>,
+	attempts: number,
+) {
 	return language === "en"
-		? ` (tried ${REVIEW_ATTEMPTS} times)`
-		: `（已尝试 ${REVIEW_ATTEMPTS} 次）`;
+		? ` (tried ${attempts} times)`
+		: `（已尝试 ${attempts} 次）`;
 }
 
 function reviewCheckOutcome(outcome: ReviewOutcome): CheckModelOutcome {

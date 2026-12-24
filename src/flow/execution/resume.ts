@@ -11,10 +11,14 @@ import {
 	recordFlowGoalCompletionBoundary,
 } from "../completion.js";
 import { publishFlowReportProjection } from "../html.js";
-import { flowLockBusyMessage, withFlowLock } from "../lock.js";
+import {
+	flowLockBusyMessage,
+	withFlowLock,
+	withFlowLockSync,
+} from "../lock.js";
 import { currentSessionFile } from "../ownership.js";
 import { deleteCompletionFact, rememberFlowContext } from "../runtime.js";
-import { currentGoal, tryReadFlow, writeFlow } from "../store.js";
+import { currentGoal, readFlow, tryReadFlow, writeFlow } from "../store.js";
 import type { FlowGoal, FlowState } from "../types.js";
 import { replaceGoal } from "../util.js";
 import { validateFlowDir } from "../validator.js";
@@ -337,8 +341,29 @@ async function resumeInSession(
 			action.flow.language,
 		);
 	const result = await continueCurrentGoal(ctx);
-	if (result === "resumed" || result === "continued")
+	if (result === "resumed" || result === "continued") {
 		recordResumeCompletionBoundary(ctx);
+		clearRestartInterruption(ctx, dir);
+	}
+}
+
+/**
+ * 12-24 a1040: `/flow go` clears attention first, but switching into the
+ * step's session then fires session_start, whose restart recovery marks a
+ * running execution step "interrupted" — it cannot know this go is taking over.
+ * Once the continuation actually went out, that mark is stale (leon-twin F2
+ * kept attention=interrupted while its runner was live, and even after the
+ * flow completed, so the supervisor read it as stuck).
+ */
+function clearRestartInterruption(ctx: ExtensionCommandContext, dir: string) {
+	const cleared = withFlowLockSync(dir, "clear restart interruption", () => {
+		const flow = readFlow(dir);
+		if (flow.status !== "running" || flow.attention?.kind !== "interrupted")
+			return undefined;
+		return writeFlow(dir, { ...flow, attention: null });
+	});
+	if (cleared.ok && cleared.value)
+		publishFlowReportProjection(ctx, dir, cleared.value);
 }
 
 function runtimeMatchesGoal(

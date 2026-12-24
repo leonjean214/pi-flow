@@ -18,6 +18,7 @@ import {
 } from "./agent-progress.js";
 import type { Language } from "./config.js";
 import { runtimeLanguage } from "./language.js";
+import { mirrorProgressToStatus } from "./progress-status.js";
 import {
 	formatToolDuration,
 	formatToolTokens,
@@ -390,6 +391,8 @@ export function autoOpenMonitorOverlay(
 	scopeId: string,
 	language: Language,
 ) {
+	// RPC hosts (pi-flow-run) cannot render the overlay; give them text instead.
+	if (ctx.mode !== "tui") mirrorProgressToStatus(ctx, scopeId, language);
 	void openMonitorScope(ctx, scopeId, language, true);
 }
 

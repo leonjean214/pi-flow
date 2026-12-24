@@ -3,6 +3,10 @@ import type { ActiveCheckRun, CheckModelOutcome } from "./goal/types.js";
 import type { ReviewCheckpointResult } from "./review/types.js";
 import { openProgressScope } from "./shared/agent-progress.js";
 import {
+	describeTimedOutCheckChild,
+	trackCheckChild,
+} from "./shared/check-child.js";
+import {
 	checkInputHash,
 	settleCheckModel,
 	startCheckRun,
@@ -253,21 +257,42 @@ async function runSingleAudit(
 	onEvent?: (event: unknown) => void,
 ) {
 	let result: GoalAuditResult = incomplete(auditCopy(language).timeout, true);
+	let attempts = 0;
 	for (let attempt = 1; attempt <= AUDIT_ATTEMPTS; attempt += 1) {
+		attempts = attempt;
+		const child = trackCheckChild(onEvent);
 		const output = await runPiPrompt(
 			reviewer,
 			prompt,
 			ctx.cwd,
 			signal,
-			onEvent,
+			child.onEvent,
 			{ role: "auditor", parent: currentSessionFile(ctx) },
 		);
-		result = output.ok
-			? parseAuditOutput(output.text, language)
-			: incomplete(auditFailureText(output.feedback, language), true);
-		if (!shouldRetryAudit(result) || attempt === AUDIT_ATTEMPTS) break;
+		let retry = true;
+		if (!output.ok && output.feedback === "子进程超时。") {
+			const timedOut = describeTimedOutCheckChild(
+				child.progress(),
+				reviewer.timeoutMs,
+				Date.now(),
+				language,
+			);
+			retry = timedOut.retry;
+			result = incomplete(
+				language === "en"
+					? `Acceptance timed out: ${timedOut.detail}`
+					: `验收超时：${timedOut.detail}`,
+				true,
+			);
+		} else {
+			result = output.ok
+				? parseAuditOutput(output.text, language)
+				: incomplete(auditFailureText(output.feedback, language), true);
+		}
+		if (!retry || !shouldRetryAudit(result) || attempt === AUDIT_ATTEMPTS)
+			break;
 	}
-	return annotateAuditAttempts(result, language);
+	return annotateAuditAttempts(result, language, attempts);
 }
 
 function acceptanceProgressLabel(round: number, language: Language) {
@@ -511,12 +536,13 @@ function shouldRetryAudit(result: GoalAuditResult) {
 function annotateAuditAttempts(
 	result: GoalAuditResult,
 	language: Language,
+	attempts: number,
 ): GoalAuditResult {
 	if (!shouldRetryAudit(result)) return result;
 	const suffix =
 		language === "en"
-			? ` (tried ${AUDIT_ATTEMPTS} times)`
-			: `（已尝试 ${AUDIT_ATTEMPTS} 次）`;
+			? ` (tried ${attempts} times)`
+			: `（已尝试 ${attempts} 次）`;
 	return {
 		...result,
 		feedback: `${result.feedback}${suffix}`,
