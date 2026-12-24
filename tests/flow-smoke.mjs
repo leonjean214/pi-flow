@@ -268,6 +268,7 @@ try {
 	await runScenario(flowResumeMissingRuntimeGoalScenario);
 	await runScenario(flowResumePendingRuntimeGoalHiddenPromptScenario);
 	await runScenario(startResumeCancelScenario);
+	await runScenario(goResumeClearsRestartInterruptionScenario);
 	await runScenario(sessionNameSyncScenario);
 	await runScenario(snapshotMutationScenario);
 	await runScenario(snapshotRecoveryPrecheckScenario);
@@ -11358,6 +11359,40 @@ async function startResumeCancelScenario() {
 	);
 }
 
+// 12-24 a1040：/flow go 切进步骤会话时，真 pi 先触发 session_start，重启恢复把执行中的步骤标成
+// attention=interrupted；续跑已经发出后这条标记不能留着（leon-twin F2 runner 在跑、监工误判卡住）。
+async function goResumeClearsRestartInterruptionScenario() {
+	const cwd = tempDir("go-clears-restart-interruption");
+	const dir = createFlow(cwd, "F1");
+	const state = newState(cwd);
+	const { commands, handlers } = await loadExtension(state);
+	const ctx = commandContext(state, cwd, join(cwd, "planning.jsonl"));
+	await commands.get("flow").handler("go", ctx);
+	await flushScheduledGoalStart();
+	assert(readFlow(dir).status === "running", "flow not running after start");
+	let seenAtSwitch;
+	state.onSessionSwitched = async (nextCtx) => {
+		await emit(handlers, "session_start", {}, nextCtx);
+		seenAtSwitch = readFlow(dir).attention;
+	};
+	const hiddenBefore = state.hiddenMessages.length;
+	await commands.get("flow").handler("go", ctx);
+	state.onSessionSwitched = undefined;
+	assert(
+		seenAtSwitch?.kind === "interrupted",
+		`restart recovery did not mark the step: ${JSON.stringify(seenAtSwitch)}`,
+	);
+	assert(
+		state.hiddenMessages.length > hiddenBefore,
+		"go did not send the continuation",
+	);
+	const flow = readFlow(dir);
+	assert(
+		flow.status === "running" && flow.attention === null,
+		`stale restart interruption after go: ${JSON.stringify(flow.attention)}`,
+	);
+}
+
 async function sessionNameSyncScenario() {
 	const { acquireFlowLock } = await importModule("flow/lock.js");
 	const cwd = tempDir("session-name-sync");
@@ -14065,6 +14100,8 @@ function commandContext(state, cwd, sessionFile, replaced = false) {
 				state.staleSessionFiles.add(sessionFile);
 			const nextCtx = commandContext(state, cwd, path, true);
 			state.activeCtx = nextCtx;
+			// Real pi fires session_start in the new session before withSession runs.
+			await state.onSessionSwitched?.(nextCtx);
 			await options?.withSession?.(nextCtx);
 			return { cancelled: false };
 		},
