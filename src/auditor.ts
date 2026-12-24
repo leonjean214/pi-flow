@@ -556,6 +556,8 @@ function auditFailureText(feedback: string, language: Language) {
 		if (feedback === "子进程已取消。") return "Acceptance cancelled.";
 		if (feedback === "子进程输出为空。")
 			return "Acceptance subprocess returned no assistant output.";
+		if (feedback.startsWith("子进程模型报错："))
+			return feedback.replace("子进程模型报错：", "Acceptance model error: ");
 		if (feedback.startsWith("子进程启动失败："))
 			return feedback.replace(
 				"子进程启动失败：",
@@ -568,6 +570,8 @@ function auditFailureText(feedback: string, language: Language) {
 	if (feedback === "子进程超时。") return "验收超时。";
 	if (feedback === "子进程已取消。") return "验收已取消。";
 	if (feedback === "子进程输出为空。") return "验收子进程未返回结论。";
+	if (feedback.startsWith("子进程模型报错："))
+		return feedback.replace("子进程模型报错：", "验收模型报错：");
 	if (feedback.startsWith("子进程启动失败："))
 		return feedback.replace("子进程", "验收");
 	if (feedback.startsWith("子进程失败，"))

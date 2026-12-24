@@ -114,10 +114,16 @@ export async function runPiPrompt(
 			feedback: `子进程启动失败：${result.error.message}`,
 		};
 	const text = events.text();
-	if (result.code === 0)
-		return text.trim()
-			? { ok: true as const, text }
+	if (result.code === 0) {
+		if (text.trim()) return { ok: true as const, text };
+		const modelError = events.modelError();
+		return modelError
+			? {
+					ok: false as const,
+					feedback: `子进程模型报错：${modelError.slice(0, 2000)}`,
+				}
 			: { ok: false as const, feedback: "子进程输出为空。" };
+	}
 	const output = (result.stderr.trim() || text.trim()).slice(0, 2000);
 	return {
 		ok: false as const,

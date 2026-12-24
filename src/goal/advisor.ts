@@ -215,6 +215,8 @@ function advisorFailureReason(feedback: string, language: Language) {
 		return "advisor subprocess was cancelled";
 	if (reason.startsWith("子进程启动失败："))
 		return reason.replace("子进程启动失败：", "advisor failed to start: ");
+	if (reason.startsWith("子进程模型报错："))
+		return reason.replace("子进程模型报错：", "advisor model error: ");
 	if (reason.startsWith("子进程失败，"))
 		return reason
 			.replace("子进程失败，", "advisor failed, ")

@@ -1,20 +1,38 @@
 export function collectAssistantEvents(onEvent?: (event: unknown) => void) {
 	let messageEndText = "";
 	let agentEndText = "";
+	// 12-23：Codex 用量墙时子进程以 0 退出，assistant 消息 content 为空、
+	// stopReason=error、errorMessage 是原话。只收文本会把原话吞掉，
+	// 父进程只能报「输出为空」，上层就认不出是额度墙。
+	let modelError = "";
 	return {
 		onLine(line: string) {
 			const event = parseEvent(line);
 			if (!event) return;
 			onEvent?.(event);
 			const messageText = assistantMessageEndText(event);
-			if (messageText !== undefined) messageEndText = messageText;
+			if (messageText !== undefined) {
+				messageEndText = messageText;
+				modelError = assistantErrorMessage(recordValue(event.message));
+			}
 			const fallbackText = agentEndAssistantText(event);
 			if (fallbackText !== undefined) agentEndText = fallbackText;
 		},
 		text() {
 			return messageEndText.trim() ? messageEndText : agentEndText;
 		},
+		/** errorMessage of the last assistant message, when it ended with stopReason=error. */
+		modelError() {
+			return modelError.trim();
+		},
 	};
+}
+
+function assistantErrorMessage(message: Record<string, unknown> | undefined) {
+	return message?.stopReason === "error" &&
+		typeof message.errorMessage === "string"
+		? message.errorMessage
+		: "";
 }
 
 function parseEvent(line: string): Record<string, unknown> | undefined {

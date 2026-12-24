@@ -175,6 +175,64 @@ try {
 	);
 	assert(emptyReview.kind === "empty_output", JSON.stringify(emptyReview));
 
+	// 12-23 audit9：Codex 用量墙时子进程 0 退出、assistant content 为空、
+	// stopReason=error。原话必须带回父进程，不能变成「输出为空」。
+	const wallText = "Codex error: The usage limit has been reached";
+	const wallCommand = writeJsonCommand(out, "usage-wall", [
+		{ type: "agent_start" },
+		{
+			type: "message_end",
+			message: {
+				role: "assistant",
+				content: [],
+				provider: "openai-codex",
+				stopReason: "error",
+				errorMessage: wallText,
+			},
+		},
+		{ type: "agent_end", messages: [] },
+	]);
+	const wallPi = await runPiPrompt(
+		{ ...reviewer, command: wallCommand },
+		"prompt",
+		root,
+	);
+	assert(
+		!wallPi.ok && wallPi.feedback === `子进程模型报错：${wallText}`,
+		JSON.stringify(wallPi),
+	);
+	const wallReview = await runReviewProcessResult(
+		{ ...reviewer, command: wallCommand },
+		"prompt",
+		root,
+	);
+	assert(
+		wallReview.kind === "empty_output" && wallReview.stderr === wallText,
+		JSON.stringify(wallReview),
+	);
+	// 一次报错后又正常出结论：以最后一条 assistant 消息为准，不算报错。
+	const recoveredCommand = writeJsonCommand(out, "recovered", [
+		{
+			type: "message_end",
+			message: {
+				role: "assistant",
+				content: [],
+				stopReason: "error",
+				errorMessage: wallText,
+			},
+		},
+		assistantMessageEnd("PASS"),
+	]);
+	const recoveredPi = await runPiPrompt(
+		{ ...reviewer, command: recoveredCommand },
+		"prompt",
+		root,
+	);
+	assert(
+		recoveredPi.ok && recoveredPi.text === "PASS",
+		JSON.stringify(recoveredPi),
+	);
+
 	const childCalls = [];
 	const beforeProviderRequests = [];
 	flowChildExtension({
